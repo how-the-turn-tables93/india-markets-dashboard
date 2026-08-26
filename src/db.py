@@ -2,15 +2,31 @@
 indicators, cockpit series, fundamentals snapshots) is stored keyed by
 (series_key, date) so refreshes can be incremental: only dates after the last
 cached one are re-fetched.
+
+Storage backend: local SQLite file by default, or Turso (libSQL) when
+TURSO_DATABASE_URL/TURSO_AUTH_TOKEN are configured -- see _turso_credentials().
+Local SQLite is fine on your own machine (the file just sits on disk), but
+Streamlit Community Cloud does not guarantee local files survive an app
+reboot -- confirmed by Streamlit's own docs and multiple reports of exactly
+this happening. Turso's embedded-replica mode keeps a fast local read
+replica (in `data/`) while every write goes straight to Turso's persistent
+remote copy, so a fresh container just re-syncs the replica from there on
+its next cold start instead of starting empty. See README for setup.
 """
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 
 import pandas as pd
 
 import config
+
+try:
+    import libsql
+except ImportError:  # pragma: no cover -- optional dependency, local-only installs
+    libsql = None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS series_data (
@@ -131,8 +147,54 @@ def _ensure_dir():
     os.makedirs(os.path.dirname(config.DB_PATH), exist_ok=True)
 
 
+_TURSO_REPLICA_PATH = os.path.join(os.path.dirname(config.DB_PATH), "turso_replica.db")
+_turso_conn = None
+_turso_lock = threading.Lock()
+
+
+def _turso_credentials():
+    """Prefers Streamlit secrets (works locally via .streamlit/secrets.toml
+    and on Streamlit Cloud via the app's Secrets settings, so no token ever
+    needs to pass through chat or the repo); falls back to env vars for
+    non-Streamlit contexts (scripts, tests). Returns (url, token) or
+    (None, None) if not configured -- callers fall back to local SQLite.
+    """
+    try:
+        import streamlit as st
+        if "turso_url" in st.secrets and "turso_auth_token" in st.secrets:
+            return st.secrets["turso_url"], st.secrets["turso_auth_token"]
+    except Exception:
+        pass
+    url = os.environ.get("TURSO_DATABASE_URL")
+    token = os.environ.get("TURSO_AUTH_TOKEN")
+    return (url, token) if (url and token) else (None, None)
+
+
+def _get_turso_conn(url: str, token: str):
+    """One connection, reused for the lifetime of the process -- reads are
+    then local-file-speed, and only the first call pays for a real sync.
+    Writes still go straight to Turso's remote copy every time regardless
+    (that's inherent to embedded-replica mode, not something we control
+    here), so nothing is lost between this call and the next cold start.
+    """
+    global _turso_conn
+    if _turso_conn is None:
+        with _turso_lock:
+            if _turso_conn is None:  # re-check: another thread may have won the race
+                _ensure_dir()
+                conn = libsql.connect(_TURSO_REPLICA_PATH, sync_url=url, auth_token=token)
+                conn.sync()
+                _turso_conn = conn
+    return _turso_conn
+
+
 @contextmanager
 def get_conn():
+    url, token = _turso_credentials()
+    if url and token and libsql is not None:
+        conn = _get_turso_conn(url, token)
+        yield conn  # deliberately not closed -- kept alive across calls, see _get_turso_conn
+        return
     _ensure_dir()
     conn = sqlite3.connect(config.DB_PATH)
     try:
@@ -141,10 +203,23 @@ def get_conn():
         conn.close()
 
 
+def storage_backend() -> str:
+    """For display only (e.g. the app header) -- lets you confirm which
+    backend is actually active after deploying, rather than assuming."""
+    url, token = _turso_credentials()
+    if url and token and libsql is not None:
+        return "Turso (persistent)"
+    if url and token and libsql is None:
+        return "local SQLite (libsql package missing -- check requirements.txt)"
+    return "local SQLite (not persistent on Streamlit Cloud reboots)"
+
+
 def _migrate(conn):
     """Additive column migrations for DBs created before a schema change.
     Each ALTER is safe to attempt repeatedly -- 'duplicate column' errors
     (already migrated) are the only expected failure and are ignored.
+    sqlite3 raises OperationalError for this; libsql (Turso) raises a plain
+    ValueError with the same message -- both are caught.
     """
     migrations = [
         "ALTER TABLE index_snapshot ADD COLUMN year_high REAL",
@@ -154,7 +229,7 @@ def _migrate(conn):
     for stmt in migrations:
         try:
             conn.execute(stmt)
-        except sqlite3.OperationalError:
+        except (sqlite3.OperationalError, ValueError):
             pass  # column already exists
 
 

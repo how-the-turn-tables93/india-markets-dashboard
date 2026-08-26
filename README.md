@@ -21,6 +21,41 @@ as the `FRED_API_KEY` environment variable. Not required — everything works
 without it — but is a place to plug in a more official source later if
 you extend `src/macro.py`.
 
+### Deploying to Streamlit Community Cloud
+
+Streamlit Cloud does **not** guarantee local files survive an app reboot —
+confirmed by [Streamlit's own docs](https://docs.streamlit.io/develop/concepts/connections/connecting-to-data)
+and multiple reports of exactly this happening with a local SQLite file. So
+the default local-file cache (`data/dashboard.db`) needs a persistent
+backend once deployed, or you'll see cached data (Trendlyne import, macro
+history, everything) disappear on every reboot.
+
+Fix: [Turso](https://turso.tech) (free tier, SQLite-compatible, no code
+changes to any of the SQL in `src/db.py` — only the connection layer
+changed). Setup:
+
+1. Sign up at turso.tech, create a database.
+2. Get its URL and an auth token (Turso's dashboard "Connect" panel gives
+   both, or via their CLI: `turso db show <name> --url` and
+   `turso db tokens create <name>`).
+3. **Locally**: copy `.streamlit/secrets.toml.example` to
+   `.streamlit/secrets.toml` (gitignored — never commit it) and fill in the
+   two values.
+4. **On Streamlit Cloud**: paste the same two keys into your app's
+   Settings → Secrets.
+
+Without these two secrets set, the app falls back to local SQLite
+automatically — fine for running on your own machine, not persistent on
+Streamlit Cloud. The app header always shows which backend is active
+("Storage: Turso (persistent)" vs "Storage: local SQLite (not persistent on
+Streamlit Cloud reboots)"), so you can confirm it took effect after
+deploying rather than assuming.
+
+How it works: Turso's "embedded replica" mode keeps a fast local read
+replica file, while every write goes straight to Turso's remote copy. A
+fresh container just re-syncs that replica from Turso on its next cold
+start instead of starting from an empty database.
+
 ## How it works
 
 - **Nothing auto-refreshes except News.** Press the **🔄 Refresh Data**
@@ -28,9 +63,10 @@ you extend `src/macro.py`.
   cockpit indicators, and earnings filings. News refreshes itself every 5
   minutes in the background since you asked for that section to stay closer
   to live.
-- Every fetch is **incremental**: a local SQLite cache (`data/dashboard.db`)
-  tracks the last date pulled for each series, so refreshing only requests
-  what's new — not a full re-download every time.
+- Every fetch is **incremental**: a cache (SQLite locally, or Turso when
+  configured — see "Deploying to Streamlit Community Cloud" above) tracks
+  the last date pulled for each series, so refreshing only requests what's
+  new — not a full re-download every time.
 - Data sources are unofficial/public endpoints and scrapes, not paid APIs
   (see below) — no data vendor subscription is used or required.
 
@@ -190,7 +226,7 @@ screener.in-scrape-based earnings pipeline. A natural next step if useful.
 ```
 app.py              Streamlit entrypoint (top bar, refresh button, tabs)
 config.py            Index universe, macro indicator registry, news feeds
-src/db.py             SQLite cache (incremental series storage)
+src/db.py             Cache layer (incremental series storage; SQLite or Turso)
 src/indices.py         yfinance price history + returns
 src/fundamentals.py     NSE live snapshot (PE/P-BV/div yield/breadth) + approx growth/PEG fallback
 src/cockpit.py           India VIX, USD/INR, Brent, G-Sec, repo rate, FII/DII

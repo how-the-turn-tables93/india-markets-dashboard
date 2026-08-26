@@ -48,9 +48,12 @@ with header_left:
     last_refresh = db.get_meta("last_refresh")
     if last_refresh:
         ts = pd.Timestamp(last_refresh).strftime("%d %b %Y, %H:%M:%S")
-        st.caption(f"Last refreshed: {ts} (local)")
+        st.caption(f"Last refreshed: {ts} (local) · Storage: {db.storage_backend()}")
     else:
-        st.caption("Not yet refreshed — press Refresh Data to pull live data for the first time.")
+        st.caption(
+            "Not yet refreshed — press Refresh Data to pull live data for the first time. "
+            f"· Storage: {db.storage_backend()}"
+        )
 with header_right:
     st.write("")
     if st.button("🔄 Refresh Data", width="stretch", type="primary"):

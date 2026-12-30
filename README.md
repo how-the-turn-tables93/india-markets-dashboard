@@ -78,14 +78,15 @@ start instead of starting from an empty database.
 | Index prices (2Y/5Y/custom) | yfinance | Daily closes cached locally |
 | PE / P·BV / Div Yield | NSE `allIndices` live endpoint | Current snapshot |
 | 5Y median PE | NSE daily index close file (`ind_close_all_*.csv`) | Weekly readings, `src/pe_history.py`; not available for SENSEX |
-| Revenue/PAT Growth (YoY) + PEG, all indices | NSE constituent lists + Trendlyne manual export | Real, constituent-weighted — see Trendlyne section below |
+| Revenue/profit growth, margin change, PEG | NSE constituent lists + Trendlyne manual export | Total-on-total, one-offs excluded — see Trendlyne section below |
 | Market breadth (adv/dec) | NSE `allIndices` live endpoint | Per-index, including NIFTY 500 |
 | 52-week high/low proximity | NSE `allIndices` live endpoint | `yearHigh`/`yearLow` fields, already fetched — % from high/low added as table columns |
 | India VIX / USD-INR / Brent | yfinance | |
 | RBI repo rate / 10Y G-Sec yield | tradingeconomics.com (scraped) | |
 | FII/DII daily flows | NSE `fiidiiTradeReact` endpoint | |
 | Block deals (institutional activity) | NSE `block-deal` endpoint | Today's snapshot only, not a time series. Bulk deals and insider/promoter (PIT) disclosures were also tried but every endpoint/param combination returned empty during testing — omitted, see caveat below |
-| GDP, CPI, WPI, IIP, PMI (mfg & services), electricity, credit growth, car sales, unemployment | tradingeconomics.com (scraped) | See caveat below |
+| GDP, CPI, WPI, IIP, electricity generation, unemployment | MOSPI official API (`src/mospi.py`) | Full history; tradingeconomics is the fallback for the latest reading (except electricity) |
+| PMI (mfg & services), bank credit, car sales | tradingeconomics.com (scraped) + `seed/macro_history.csv` | Past values compiled from news reports and RBI/SIAM figures |
 | MoM/QoQ and YoY deltas per macro indicator | Derived locally | Shown in small text below each metric — see caveat below |
 | Core CPI, Index of Services Production | — | **Not implemented** — no reliable free source found |
 | News | RSS: Economic Times Markets, Moneycontrol (x2), Livemint Markets | Business Standard & Reuters India blocked automated RSS access |
@@ -122,33 +123,22 @@ actually a results filing — this is expected, not a bug.
   page structure). Each fetcher fails independently and shows "unavailable"
   for that one card/row rather than crashing the app — but scrapers may need
   occasional repair if a site changes its markup.
-- **Revenue/PAT Growth and PEG are weighted by *total* market cap, not
-  *free-float* market cap** (which is what NSE's indices actually use, but
-  isn't published free in bulk anywhere) — see the Trendlyne section below
-  for the full methodology and its "(approx.)" fallback for SENSEX.
-- **Macro indicator history also builds up locally** for the same reason —
-  tradingeconomics' free pages only expose the latest reading (parsed from
-  page text), not a bulk historical series. Each refresh appends one new
-  dated point.
-- **GDP and Unemployment (PLFS)** are inherently quarterly, not
-  high-frequency, despite being grouped in that section.
+- **Index growth is not free-float weighted**: it sums the full revenue and
+  profit of every constituent. See the Trendlyne section below.
+- **Seeded macro history is second-hand.** PMI, bank credit and car sales
+  have no free history feed, so `seed/macro_history.csv` holds values taken
+  mostly from news coverage, with the source noted per row. Months without a
+  reliable figure are left as gaps (bank credit December 2025 to June 2026 in
+  particular). Car sales figures differ between outlets depending on which
+  manufacturers are counted. Check anything you plan to quote.
 - **Some sectoral indices aren't available**: Nifty Private Bank, Healthcare,
   Oil & Gas, and Consumer Durables don't resolve on yfinance and are
   omitted rather than shown broken.
 - **Core CPI and Index of Services Production** have no free source found
-  and are marked unavailable — a MOSPI-specific scraper would be needed to
-  add them.
-- **MoM/QoQ and YoY deltas** on each macro card come from the app's own
-  accumulated local history, with one shortcut: several tradingeconomics
-  pages state *both* the latest and the immediately-preceding reading in the
-  same sentence (e.g. CPI, PMI, electricity, car sales), so MoM/QoQ for
-  those is available from the very first refresh. Indicators whose page only
-  states the latest YoY figure (GDP, WPI, IIP, credit growth, unemployment)
-  show "n/a" for MoM/QoQ until the app has captured two separate periods
-  itself. For %/index-unit indicators, deltas are shown as a plain
-  percentage-point/index-point difference (e.g. "+0.45pp"), not a relative
-  % change of a %, since the latter reads as confusing ("inflation fell 11%
-  MoM" when it actually just eased slightly).
+  and are marked unavailable.
+- **MoM/QoQ and YoY deltas** show "n/a" where the comparison period is
+  missing. For %/index-unit indicators they are plain point differences
+  (e.g. "+0.45pp"), not a % change of a %.
 - **Block deals only, not bulk deals or insider trading.** NSE's
   `historical/bulk-deals` and `corporates-pit` (insider/promoter, SAST)
   endpoints were tested with several date-range and parameter-name variants
@@ -177,43 +167,22 @@ This feeds two features:
   PEG, P/BV, ROE, ROA, Piotroski Score, revenue/PAT growth). Entirely a
   local filter over the imported data — no network calls, so it's free to
   use regardless of refresh frequency.
-- **Revenue/PAT Growth (YoY) + PEG for every index** (Indices tab, both
-  broad and sectoral): a real, **constituent-weighted** figure, not an
-  approximation or a sector-taxonomy proxy. For each index:
-  1. Its official constituent list is pulled from NSE's free archive CSVs
-     (`src/index_constituents.py`, one file per index, re-fetched at most
-     once/day since these change rarely).
-  2. Each constituent's revenue/PAT YoY growth and market cap come from your
-     Trendlyne import.
-  3. The index-level figure is the **market-cap-weighted average** across
-     matched constituents: `Σ(cap_i × growth_i) / Σ(cap_i)`.
-
-  **Weighting caveat**: NSE's indices are *free-float* market-cap weighted,
-  but free-float weights aren't published free in bulk anywhere, so *total*
-  market cap (what Trendlyne's export gives) is used as the weighting proxy
-  instead. This over-weights companies with large promoter/government
-  holdings relative to their true index weight — most visible for PSU
-  banks. Directionally right, not exact.
-
-  Each index's table row shows a **"Constituent Coverage"** figure (e.g.
-  "14/14") — how many of the index's official constituents were actually
-  found in your Trendlyne import. Usually complete; a gap just means a
-  smaller/newer listing isn't in that particular export.
-
-  It also shows **"Reported Latest Qtr"** (e.g. "31/50") — of the matched
-  constituents, how many have actually reported the most recently completed
-  calendar quarter (Trendlyne's `Latest financial result` date), vs. still
-  showing an older quarter's figures. Since the growth blend above mixes
-  whatever quarter each constituent last reported, this tells you how
-  "current" that blend really is: a low count right after quarter-end is
-  normal (most companies haven't reported yet), but a persistently low count
-  well into the reporting season means the index figure is still mostly
-  last quarter's data.
-
-  **SENSEX is the one exception** — it's a BSE index and no free BSE
-  constituent list was found, so it still falls back to the older, cruder
-  Price÷PE-derived approximation (labeled "(approx.)"). That same fallback
-  applies to every index if you haven't imported a Trendlyne file at all.
+- **Indices tab** (takeaways, valuation-against-growth chart, scorecard):
+  - *Growth* is total-on-total: constituents' latest quarterly revenue or
+    profit, summed, against the same companies a year earlier. The export has
+    no year-ago rupee columns, so these are worked back from Trendlyne's
+    growth percentages (measured against the size of last year's figure).
+  - *One-offs* are left out of profit growth when the gap between net margin
+    and operating margin moved by more than `ONE_OFF_MARGIN_POINTS` and was
+    ordinary in one of the two quarters. The tab lists every company excluded.
+    It is a screen, not an accounting review.
+  - *Operating margin change* is revenue-weighted and excludes lenders.
+  - *Cheap / overheated* is today's PE below the 25th or above the 75th
+    percentile of its own weekly readings over 5 years (`config.py`).
+  - Needs the export columns `Operating Profit Margin Qtr %` and
+    `Operating Profit Margin Qtr 4Qtr ago %` for margins and one-offs.
+  - SENSEX has no constituent list or PE history, so it only appears in the
+    detailed table.
 
 This data is only as fresh as your last Trendlyne export — unlike the rest
 of the dashboard, it does not update on its own between exports.
@@ -229,16 +198,18 @@ app.py              Streamlit entrypoint (top bar, refresh button, tabs)
 config.py            Index universe, macro indicator registry, news feeds
 src/db.py             Cache layer (incremental series storage; SQLite or Turso)
 src/indices.py         yfinance price history + returns
-src/fundamentals.py     NSE live snapshot (PE/P-BV/div yield/breadth) + approx growth/PEG fallback
+src/fundamentals.py     NSE live snapshot (PE/P-BV/div yield/breadth)
 src/cockpit.py           India VIX, USD/INR, Brent, G-Sec, repo rate, FII/DII
 src/institutional.py      Block deals (institutional activity)
-src/macro.py              Macro indicator scrapers (tradingeconomics)
+src/macro.py              Macro history, seed loading and tradingeconomics scrapers
+src/mospi.py               MOSPI official series
+src/pe_history.py            5-year weekly index PE history
 src/news.py                RSS pull + storage
 src/sentiment.py            Local VADER sentiment scoring
 src/earnings.py              NIFTY 500 earnings candidate detection + screener confirmation
 src/trendlyne_import.py       Manual Trendlyne export ingestion (screener + growth weighting)
 src/index_constituents.py      NSE constituent list fetcher (one file per index)
-src/index_growth.py             Constituent-weighted Revenue/PAT growth + PEG per index
+src/index_growth.py             Index revenue/profit growth, margins, one-off screen
 ui/*.py                          One render() function per tab (incl. screener_tab.py)
 ```
 
@@ -256,14 +227,8 @@ ui/*.py                          One render() function per tab (incl. screener_t
   that meaningful (won't be useful in month one).
 
 **Consider dropping / de-emphasizing:**
-- *SENSEX's "(approx.)" PEG fallback*: now that every NSE index gets a real,
-  constituent-weighted figure, SENSEX's cruder Price÷PE-derived number is
-  the one holdout that could be misread as comparable. Worth either finding
-  a free BSE constituent source to bring it in line, or marking it more
-  prominently as not-comparable to the rest of the table.
-- *Unemployment rate* in the "high-frequency" section — PLFS is quarterly
-  and lags; it might read better moved into a lower-frequency "structural"
-  sub-section rather than sitting alongside monthly PMI/IIP.
+- *Index PEG*: a cap-weighted average of company PEGs, which negative
+  values can distort. Consider dropping it from the detailed table.
 
 I did **not** implement Core CPI or Index of Services Production (no
 reliable free source found in testing) — flagging rather than silently

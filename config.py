@@ -72,10 +72,10 @@ MACRO_INDICATORS = [
     {"key": "isp_growth", "label": "Index of Services Production Growth (YoY)", "frequency": "Quarterly", "unit": "%"},
     {"key": "pmi_manufacturing", "label": "Manufacturing PMI", "frequency": "Monthly", "unit": "index"},
     {"key": "pmi_services", "label": "Services PMI", "frequency": "Monthly", "unit": "index"},
-    {"key": "electricity_generation_growth", "label": "Electricity Generation", "frequency": "Monthly", "unit": "GWh", "is_level": True},
+    {"key": "electricity_growth", "label": "Electricity Generation Growth (YoY)", "frequency": "Monthly", "unit": "%"},
     {"key": "credit_growth", "label": "Bank Credit Growth (YoY)", "frequency": "Monthly", "unit": "%"},
     {"key": "car_sales_growth", "label": "Passenger Vehicle Registrations", "frequency": "Monthly", "unit": "units", "is_level": True},
-    {"key": "unemployment_rate", "label": "Unemployment Rate (PLFS)", "frequency": "Quarterly", "unit": "%"},
+    {"key": "unemployment_rate", "label": "Unemployment Rate (PLFS)", "frequency": "Monthly", "unit": "%"},
 ]
 
 # ---------------------------------------------------------------------------
@@ -96,6 +96,14 @@ NEWS_AUTOREFRESH_MS = 5 * 60 * 1000  # 5 minutes
 # ---------------------------------------------------------------------------
 NIFTY500_CONSTITUENTS_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 EARNINGS_WINDOW_HOURS = 48
+
+# Index screening rules (Indices tab).
+CHEAP_PE_PERCENTILE = 25        # today's PE below this share of its 5Y weekly readings
+OVERHEATED_PE_PERCENTILE = 75
+STRONG_GROWTH_PCT = 15
+# A company is treated as having a one-off when the gap between its net margin
+# and operating margin moved by more than this many points year on year.
+ONE_OFF_MARGIN_POINTS = 25
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

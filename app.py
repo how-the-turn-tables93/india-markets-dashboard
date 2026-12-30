@@ -16,6 +16,7 @@ from ui import earnings_tab, indices_tab, macro_tab, news_tab, screener_tab
 
 st.set_page_config(page_title="India Markets & Macro Dashboard", layout="wide")
 db.init_db()
+macro.load_seed()
 
 
 def run_full_refresh():

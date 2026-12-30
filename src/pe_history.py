@@ -96,14 +96,28 @@ def refresh(index_list) -> bool:
     return complete
 
 
+def _window(nse_name: str) -> pd.Series:
+    s = db.read_series(_PREFIX + nse_name)
+    return s[s.index >= pd.Timestamp(date.today() - timedelta(days=365 * YEARS))]
+
+
+def percentile(nse_name: str, pe: float):
+    """Share (0-100) of the weekly readings in the window that are below
+    `pe`, or None where the history is too patchy to compare against.
+    """
+    if not nse_name or not pe:
+        return None
+    s = _window(nse_name)
+    return float((s < pe).mean() * 100) if len(s) >= MIN_WEEKS else None
+
+
 def median_pe(nse_name: str):
     """(median PE over the last 5 years, number of weekly readings behind
     it), or (None, 0) if there is no history for this index.
     """
     if not nse_name:
         return None, 0
-    s = db.read_series(_PREFIX + nse_name)
-    s = s[s.index >= pd.Timestamp(date.today() - timedelta(days=365 * YEARS))]
+    s = _window(nse_name)
     if s.empty:
         return None, 0
     return float(s.median()), len(s)

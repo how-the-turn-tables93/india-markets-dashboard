@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS trendlyne_snapshot (
     sector_roa REAL,
     result_announced_date TEXT,
     latest_result_quarter_end TEXT,
+    opm_qtr REAL,
+    opm_qtr_year_ago REAL,
     import_date TEXT,
     imported_at TEXT
 );
@@ -225,6 +227,8 @@ def _migrate(conn):
         "ALTER TABLE index_snapshot ADD COLUMN year_high REAL",
         "ALTER TABLE index_snapshot ADD COLUMN year_low REAL",
         "ALTER TABLE trendlyne_snapshot ADD COLUMN latest_result_quarter_end TEXT",
+        "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr REAL",
+        "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr_year_ago REAL",
     ]
     for stmt in migrations:
         try:
@@ -412,7 +416,8 @@ TRENDLYNE_COLUMNS = [
     "sector_revenue_yoy_growth", "sector_net_profit_yoy_growth", "sector_revenue_qoq_growth",
     "sector_net_profit_qoq_growth", "sector_pe_ttm", "sector_peg_ttm", "sector_pb_ttm",
     "sector_roe", "sector_roa",
-    "result_announced_date", "latest_result_quarter_end", "import_date", "imported_at",
+    "result_announced_date", "latest_result_quarter_end", "opm_qtr", "opm_qtr_year_ago",
+    "import_date", "imported_at",
 ]
 
 

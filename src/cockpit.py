@@ -25,8 +25,9 @@ def refresh_yf_cockpit():
         key = YF_SERIES_PREFIX + ticker
         try:
             last_date = db.get_last_date(key)
+            # From the last cached day, so a long gap between refreshes is filled.
             hist = (
-                yf.Ticker(ticker).history(period="5d")
+                yf.Ticker(ticker).history(start=last_date)
                 if last_date
                 else yf.Ticker(ticker).history(period="5y")
             )

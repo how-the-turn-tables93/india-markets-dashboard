@@ -1,6 +1,11 @@
 """Macro & high-frequency indicator fetchers.
 
-Primary source: tradingeconomics.com's per-indicator pages. Their `<meta
+CPI, WPI, IIP, electricity, GDP and unemployment come with full history from
+MOSPI's official API (src/mospi.py). PMI, bank credit and car sales have no
+such feed: their past values are loaded once from seed/macro_history.csv and
+new readings come from tradingeconomics, as below.
+
+Source for those: tradingeconomics.com's per-indicator pages. Their `<meta
 name="description">` tag reliably states the latest reading in plain English
 ("X percent in <Month> from Y percent in <Month> of <Year>", "increased X
 percent in <Month> of <Year> over the same month in the previous year", etc).
@@ -14,6 +19,7 @@ Every fetcher is isolated in its own try/except: a broken page (site
 redesign, throttling) makes that one indicator show "unavailable" rather
 than breaking the section or the app.
 """
+import os
 import re
 from datetime import date
 
@@ -21,7 +27,10 @@ import pandas as pd
 import requests
 
 import config
-from src import db
+from src import db, mospi
+
+SEED_PATH = os.path.join(os.path.dirname(config.__file__), "seed", "macro_history.csv")
+_SEED_VERSION = "1"  # bump after editing the seed file
 
 HEADERS = {"User-Agent": config.USER_AGENT}
 
@@ -174,7 +183,6 @@ _TE_SLUGS = {
     "iip_growth": "industrial-production",
     "pmi_manufacturing": "manufacturing-pmi",
     "pmi_services": "services-pmi",
-    "electricity_generation_growth": "electricity-production",
     "credit_growth": "loan-growth",
     "car_sales_growth": "car-registrations",
     "unemployment_rate": "unemployment-rate",
@@ -194,10 +202,22 @@ def refresh_indicator(key: str):
 
 
 def refresh_all_indicators():
-    results = {}
+    from_mospi = mospi.refresh(_series_key)
     for indicator in config.MACRO_INDICATORS:
-        results[indicator["key"]] = refresh_indicator(indicator["key"])
-    return results
+        if indicator["key"] not in from_mospi:
+            refresh_indicator(indicator["key"])
+
+
+def load_seed():
+    """Loads the past values for series with no history feed, once per seed
+    version. Seed values are final prints, so they replace any early ones.
+    """
+    if db.get_meta("macro_seed_version") == _SEED_VERSION or not os.path.exists(SEED_PATH):
+        return
+    seed = pd.read_csv(SEED_PATH, parse_dates=["date"])
+    for key, rows in seed.groupby("key"):
+        db.upsert_series(_series_key(key), rows.set_index("date")["value"])
+    db.set_meta("macro_seed_version", _SEED_VERSION)
 
 
 def get_indicator_history(key: str) -> pd.Series:
@@ -243,12 +263,15 @@ def get_period_changes(key: str, is_level: bool = False):
             return (latest_value / base_value - 1) * 100 if base_value else None
         return latest_value - base_value
 
+    # Only compare with the previous point if it really is the previous period.
     prior_change = None
     if len(hist) >= 2:
-        prior_change = _change(float(hist.iloc[-2]))
+        gap_ok = 100 if key == "gdp_growth" else 45
+        if (hist.index[-1] - hist.index[-2]).days <= gap_ok:
+            prior_change = _change(float(hist.iloc[-2]))
 
-    cutoff = hist.index[-1] - pd.Timedelta(days=400)
-    floor = hist.index[-1] - pd.Timedelta(days=330)
+    cutoff = hist.index[-1] - pd.Timedelta(days=380)
+    floor = hist.index[-1] - pd.Timedelta(days=350)
     yoy_window = hist.loc[cutoff:floor]
     yoy_change = _change(float(yoy_window.iloc[-1])) if not yoy_window.empty else None
 

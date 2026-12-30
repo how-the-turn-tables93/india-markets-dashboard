@@ -4,7 +4,7 @@ import plotly.express as px
 import streamlit as st
 
 import config
-from src import cockpit, fundamentals, institutional, macro
+from src import cockpit, db, fundamentals, institutional, macro
 
 
 def _cockpit_strip():
@@ -13,12 +13,7 @@ def _cockpit_strip():
 
     yf_vals = {}
     for label, ticker in config.COCKPIT_YF_TICKERS.items():
-        series = pd.Series(dtype=float)
-        try:
-            from src import db
-            series = db.read_series(cockpit.YF_SERIES_PREFIX + ticker)
-        except Exception:
-            pass
+        series = db.read_series(cockpit.YF_SERIES_PREFIX + ticker)
         yf_vals[label] = float(series.iloc[-1]) if not series.empty else None
 
     cols[0].metric("India VIX", f"{yf_vals.get('India VIX'):.2f}" if yf_vals.get("India VIX") else "—")
@@ -50,6 +45,29 @@ def _cockpit_strip():
         )
 
 
+def _trend_chart(series, monthly=True):
+    """Line with a marker per reading; months without one show as a break."""
+    if monthly:
+        series = series.resample("ME").last()
+    fig = px.line(series.rename("value").rename_axis("date").reset_index(), x="date", y="value",
+                  height=170, markers=len(series) < 40)
+    fig.update_traces(connectgaps=False, hovertemplate="%{x|%d %b %Y}: %{y:,.2f}<extra></extra>")
+    fig.update_layout(margin=dict(l=0, r=0, t=4, b=0), showlegend=False,
+                      xaxis_title=None, yaxis_title=None, xaxis_tickformat="%b %y")
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+
+def _cockpit_trends():
+    cols = st.columns(len(config.COCKPIT_YF_TICKERS))
+    start = pd.Timestamp.now() - pd.DateOffset(years=1)
+    for col, (label, ticker) in zip(cols, config.COCKPIT_YF_TICKERS.items()):
+        series = db.read_series(cockpit.YF_SERIES_PREFIX + ticker)
+        with col:
+            st.caption(f"{label}: last 12 months")
+            if len(series):
+                _trend_chart(series[series.index >= start], monthly=False)
+
+
 def _indicator_card(indicator):
     key = indicator["key"]
     is_level = indicator.get("is_level", False)
@@ -74,13 +92,11 @@ def _indicator_card(indicator):
             display_val = f"{value:,.2f} {unit}" if unit != "%" else f"{value:+.2f}%"
             st.metric(label=f"as of {period}", value=display_val)
             st.caption(f":gray[{prior_label}: {_fmt_change(prior_change)} · YoY: {_fmt_change(yoy_change)}]")
-        if len(hist) >= 2:
-            fig = px.line(hist.reset_index(), x="date", y="value", height=150)
-            fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), showlegend=False,
-                               xaxis_title=None, yaxis_title=None)
-            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-        else:
-            st.caption("History accumulates locally from each refresh — no bulk free source available.")
+        if len(hist):
+            # Quarterly data gets two years, so there are enough points to see a trend.
+            years = 2 if indicator["frequency"] == "Quarterly" else 1
+            recent = hist[hist.index > hist.index[-1] - pd.DateOffset(years=years)]
+            _trend_chart(recent, monthly=indicator["frequency"] == "Monthly")
 
 
 def _institutional_activity():
@@ -111,15 +127,17 @@ def _institutional_activity():
 
 def render():
     _cockpit_strip()
+    _cockpit_trends()
     st.divider()
     _institutional_activity()
     st.divider()
     st.subheader("Macro & High-Frequency Indicators")
     st.caption(
-        "GDP and Unemployment (PLFS) are quarterly, not high-frequency, despite being tracked here. "
-        "Core CPI and Index of Services Production have no reliable free data source and are omitted "
-        "— see README. History builds up locally from first use since no free bulk API exists for "
-        "these series; each refresh adds one new dated reading."
+        "CPI, WPI, IIP, electricity, GDP and unemployment are from MOSPI's official data. PMI, "
+        "bank credit and car sales are from tradingeconomics, with past values compiled from news "
+        "reports and RBI/SIAM figures (see seed/macro_history.csv); breaks in a chart are months "
+        "with no reliable figure. Core CPI and Index of Services Production have no free source. "
+        "GDP is quarterly and shows two years; the rest show one."
     )
     indicators = config.MACRO_INDICATORS
     cols_per_row = 3

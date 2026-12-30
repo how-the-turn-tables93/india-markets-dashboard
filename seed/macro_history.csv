@@ -1,0 +1,39 @@
+key,date,value,source
+pmi_manufacturing,2025-12-31,55.0,HSBC/S&P Global final (via later release)
+pmi_manufacturing,2026-01-31,55.4,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-02-28,56.9,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-03-31,53.9,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-04-30,54.7,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-05-31,55.0,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-06-30,54.2,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-07-31,53.5,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-08-31,52.8,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-09-30,55.1,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-10-31,54.7,HSBC/S&P Global final (news reports)
+pmi_manufacturing,2026-11-30,55.7,tradingeconomics
+pmi_services,2025-12-31,58.0,HSBC/S&P Global final (via later release)
+pmi_services,2026-01-31,58.5,HSBC/S&P Global final (news reports)
+pmi_services,2026-02-28,58.1,HSBC/S&P Global final (news reports)
+pmi_services,2026-03-31,57.5,HSBC/S&P Global final (news reports)
+pmi_services,2026-04-30,58.8,news reports (prior-month figure in May coverage)
+pmi_services,2026-05-31,59.8,news reports
+pmi_services,2026-06-30,57.4,news reports
+pmi_services,2026-07-31,53.3,news reports
+pmi_services,2026-08-31,54.1,aggregator (sigmanomics)
+pmi_services,2026-09-30,55.2,news reports
+pmi_services,2026-10-31,55.8,news reports
+pmi_services,2026-11-30,56.0,news reports
+credit_growth,2025-11-30,11.5,RBI statement (via productgrowth.in)
+credit_growth,2026-07-31,19.3,CareEdge
+credit_growth,2026-08-31,19.1,RBI WSS (via productgrowth.in)
+credit_growth,2026-09-30,19.4,RBI WSS (via productgrowth.in)
+credit_growth,2026-10-31,19.26,PTI
+credit_growth,2026-11-30,20.3,RBI WSS (via productgrowth.in)
+car_sales_growth,2026-03-31,442460,SIAM (news reports)
+car_sales_growth,2026-04-30,437312,SIAM (news reports)
+car_sales_growth,2026-06-30,388144,SIAM / tradingeconomics
+car_sales_growth,2026-07-31,457810,SIAM (Business Standard)
+car_sales_growth,2026-08-31,439309,SIAM (Business Standard)
+car_sales_growth,2026-09-30,454574,SIAM (IANS)
+car_sales_growth,2026-10-31,519060,tradingeconomics
+car_sales_growth,2026-11-30,435895,SIAM (news reports)

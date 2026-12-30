@@ -77,7 +77,11 @@ _COLUMN_MAP = {
     "RoA Annual %": "roa_annual",
     "Sector Return on Assets": "sector_roa",
     "Piotroski Score": "piotroski_score",
+    "Operating Profit Margin Qtr %": "opm_qtr",
+    "Operating Profit Margin Qtr 4Qtr ago %": "opm_qtr_year_ago",
 }
+# Bump when _COLUMN_MAP gains columns, so an unchanged file is read again.
+_PARSE_VERSION = "2"
 
 _LAST_IMPORT_PATH_KEY = "trendlyne_last_import_path"
 _LAST_IMPORT_MTIME_KEY = "trendlyne_last_import_mtime"
@@ -169,7 +173,7 @@ def import_latest():
     if not path:
         return {"imported": False, "reason": "no_file_found"}
 
-    mtime = str(os.path.getmtime(path))
+    mtime = f"{os.path.getmtime(path)}|{_PARSE_VERSION}"
     if (db.get_meta(_LAST_IMPORT_PATH_KEY) == path
             and db.get_meta(_LAST_IMPORT_MTIME_KEY) == mtime):
         return {"imported": False, "reason": "unchanged"}

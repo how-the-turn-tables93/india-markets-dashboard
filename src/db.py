@@ -152,6 +152,8 @@ def _ensure_dir():
 _TURSO_REPLICA_PATH = os.path.join(os.path.dirname(config.DB_PATH), "turso_replica.db")
 _turso_conn = None
 _turso_lock = threading.Lock()
+# Streamlit sessions share the one Turso connection, so they take turns.
+_turso_use_lock = threading.RLock()
 
 
 def _turso_credentials():
@@ -194,8 +196,13 @@ def _get_turso_conn(url: str, token: str):
 def get_conn():
     url, token = _turso_credentials()
     if url and token and libsql is not None:
-        conn = _get_turso_conn(url, token)
-        yield conn  # deliberately not closed -- kept alive across calls, see _get_turso_conn
+        with _turso_use_lock:
+            conn = _get_turso_conn(url, token)
+            try:
+                yield conn  # deliberately not closed, see _get_turso_conn
+            except Exception:
+                conn.rollback()  # don't leave a half-written batch on a shared connection
+                raise
         return
     _ensure_dir()
     conn = sqlite3.connect(config.DB_PATH)
@@ -244,6 +251,34 @@ def init_db():
         conn.commit()
 
 
+_BATCH_ROWS = 200
+
+
+def _insert_many(conn, table: str, columns: list[str], rows: list, conflict: str = ""):
+    """Multi-row INSERTs. With Turso every statement is a round trip over the
+    network, so writing tens of thousands of rows one at a time takes far too
+    long. libsql also accepts only positional parameters (no :name style).
+    `rows` are tuples in `columns` order, or dicts keyed by column.
+    """
+    one = "(" + ", ".join("?" * len(columns)) + ")"
+    for start in range(0, len(rows), _BATCH_ROWS):
+        chunk = rows[start:start + _BATCH_ROWS]
+        values = []
+        for row in chunk:
+            for v in ([row[c] for c in columns] if isinstance(row, dict) else row):
+                values.append(v.item() if hasattr(v, "item") else v)  # numpy -> Python
+        conn.execute(
+            f"INSERT INTO {table} ({', '.join(columns)}) VALUES "
+            f"{', '.join([one] * len(chunk))} {conflict}",
+            values,
+        )
+
+
+def _update_on_conflict(keys: list[str], columns: list[str]) -> str:
+    updates = ", ".join(f"{c}=excluded.{c}" for c in columns if c not in keys)
+    return f"ON CONFLICT({', '.join(keys)}) DO UPDATE SET {updates}"
+
+
 def get_last_date(series_key: str):
     with get_conn() as conn:
         row = conn.execute(
@@ -264,11 +299,9 @@ def upsert_series(series_key: str, series: pd.Series):
     if not rows:
         return
     with get_conn() as conn:
-        conn.executemany(
-            "INSERT INTO series_data (series_key, date, value) VALUES (?, ?, ?) "
-            "ON CONFLICT(series_key, date) DO UPDATE SET value=excluded.value",
-            rows,
-        )
+        columns = ["series_key", "date", "value"]
+        _insert_many(conn, "series_data", columns, rows,
+                     _update_on_conflict(["series_key", "date"], columns))
         conn.commit()
 
 
@@ -280,7 +313,8 @@ def read_series(series_key: str) -> pd.Series:
             params=(series_key,),
         )
     if df.empty:
-        return pd.Series(dtype=float)
+        # A date index even when empty, so callers can filter by date.
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([], name="date"), name="value")
     df["date"] = pd.to_datetime(df["date"])
     return df.set_index("date")["value"]
 
@@ -308,14 +342,10 @@ def touch_last_refresh():
 def upsert_news(items: list[dict]):
     if not items:
         return
+    columns = ["link", "source", "title", "published", "sentiment_label",
+               "sentiment_score", "fetched_at"]
     with get_conn() as conn:
-        conn.executemany(
-            "INSERT INTO news_items (link, source, title, published, sentiment_label, "
-            "sentiment_score, fetched_at) VALUES (:link, :source, :title, :published, "
-            ":sentiment_label, :sentiment_score, :fetched_at) "
-            "ON CONFLICT(link) DO NOTHING",
-            items,
-        )
+        _insert_many(conn, "news_items", columns, items, "ON CONFLICT(link) DO NOTHING")
         conn.commit()
 
 
@@ -332,29 +362,19 @@ def read_recent_news(limit: int = 60) -> pd.DataFrame:
 def upsert_index_snapshot(rows: list[dict]):
     if not rows:
         return
+    columns = ["nse_name", "last", "pe", "pb", "dy", "change_1d", "change_1w", "change_1m",
+               "change_1y", "advances", "declines", "unchanged", "year_high", "year_low", "asof"]
     with get_conn() as conn:
-        conn.executemany(
-            "INSERT INTO index_snapshot (nse_name, last, pe, pb, dy, change_1d, change_1w, "
-            "change_1m, change_1y, advances, declines, unchanged, year_high, year_low, asof) VALUES "
-            "(:nse_name, :last, :pe, :pb, :dy, :change_1d, :change_1w, :change_1m, :change_1y, "
-            ":advances, :declines, :unchanged, :year_high, :year_low, :asof) "
-            "ON CONFLICT(nse_name) DO UPDATE SET last=excluded.last, pe=excluded.pe, pb=excluded.pb, "
-            "dy=excluded.dy, change_1d=excluded.change_1d, change_1w=excluded.change_1w, "
-            "change_1m=excluded.change_1m, change_1y=excluded.change_1y, advances=excluded.advances, "
-            "declines=excluded.declines, unchanged=excluded.unchanged, year_high=excluded.year_high, "
-            "year_low=excluded.year_low, asof=excluded.asof",
-            rows,
-        )
+        _insert_many(conn, "index_snapshot", columns, rows,
+                     _update_on_conflict(["nse_name"], columns))
         conn.commit()
 
 
 def replace_index_constituents(index_key: str, symbols: list[str]):
     with get_conn() as conn:
         conn.execute("DELETE FROM index_constituents WHERE index_key = ?", (index_key,))
-        conn.executemany(
-            "INSERT INTO index_constituents (index_key, symbol) VALUES (?, ?)",
-            [(index_key, s) for s in symbols],
-        )
+        _insert_many(conn, "index_constituents", ["index_key", "symbol"],
+                     [(index_key, s) for s in symbols])
         conn.commit()
 
 
@@ -380,18 +400,15 @@ def read_index_snapshot(nse_name: str):
 def upsert_earnings(rows: list[dict]):
     if not rows:
         return
+    columns = ["symbol", "filing_key", "company_name", "filing_datetime", "relating_to",
+               "revenue", "revenue_qoq", "revenue_yoy", "pat", "pat_qoq", "pat_yoy",
+               "source_note"]
+    # Name, filing time and quarter stay as first recorded; the figures update.
+    updated = ["revenue", "revenue_qoq", "revenue_yoy", "pat", "pat_qoq", "pat_yoy",
+               "source_note"]
     with get_conn() as conn:
-        conn.executemany(
-            "INSERT INTO earnings_cache (symbol, filing_key, company_name, filing_datetime, "
-            "relating_to, revenue, revenue_qoq, revenue_yoy, pat, pat_qoq, pat_yoy, source_note) "
-            "VALUES (:symbol, :filing_key, :company_name, :filing_datetime, :relating_to, "
-            ":revenue, :revenue_qoq, :revenue_yoy, :pat, :pat_qoq, :pat_yoy, :source_note) "
-            "ON CONFLICT(symbol, filing_key) DO UPDATE SET "
-            "revenue=excluded.revenue, revenue_qoq=excluded.revenue_qoq, revenue_yoy=excluded.revenue_yoy, "
-            "pat=excluded.pat, pat_qoq=excluded.pat_qoq, pat_yoy=excluded.pat_yoy, "
-            "source_note=excluded.source_note",
-            rows,
-        )
+        _insert_many(conn, "earnings_cache", columns, rows,
+                     _update_on_conflict(["symbol", "filing_key"], updated))
         conn.commit()
 
 
@@ -427,14 +444,9 @@ def replace_trendlyne_snapshot(rows: list[dict]):
     """
     if not rows:
         return
-    cols_sql = ", ".join(TRENDLYNE_COLUMNS)
-    placeholders = ", ".join(f":{c}" for c in TRENDLYNE_COLUMNS)
     with get_conn() as conn:
         conn.execute("DELETE FROM trendlyne_snapshot")
-        conn.executemany(
-            f"INSERT INTO trendlyne_snapshot ({cols_sql}) VALUES ({placeholders})",
-            rows,
-        )
+        _insert_many(conn, "trendlyne_snapshot", TRENDLYNE_COLUMNS, rows)
         conn.commit()
 
 

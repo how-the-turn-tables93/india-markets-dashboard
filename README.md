@@ -51,10 +51,11 @@ Streamlit Cloud. The app header always shows which backend is active
 Streamlit Cloud reboots)"), so you can confirm it took effect after
 deploying rather than assuming.
 
-How it works: Turso's "embedded replica" mode keeps a fast local read
-replica file, while every write goes straight to Turso's remote copy. A
-fresh container just re-syncs that replica from Turso on its next cold
-start instead of starting from an empty database.
+How it works: the app always reads a local SQLite file. Every save is also
+sent to Turso over its HTTP API (`src/turso.py`), and a fresh container
+copies everything back on first use. Every request has a time limit; if
+Turso can't be reached the app carries on locally and the header says so
+(details in the app logs; reboot to retry).
 
 ## How it works
 

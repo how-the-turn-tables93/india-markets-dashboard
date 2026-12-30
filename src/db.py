@@ -3,15 +3,12 @@ indicators, cockpit series, fundamentals snapshots) is stored keyed by
 (series_key, date) so refreshes can be incremental: only dates after the last
 cached one are re-fetched.
 
-Storage backend: local SQLite file by default, or Turso (libSQL) when
-TURSO_DATABASE_URL/TURSO_AUTH_TOKEN are configured -- see _turso_credentials().
-Local SQLite is fine on your own machine (the file just sits on disk), but
-Streamlit Community Cloud does not guarantee local files survive an app
-reboot -- confirmed by Streamlit's own docs and multiple reports of exactly
-this happening. Turso's embedded-replica mode keeps a fast local read
-replica (in `data/`) while every write goes straight to Turso's persistent
-remote copy, so a fresh container just re-syncs the replica from there on
-its next cold start instead of starting empty. See README for setup.
+The app always reads and writes a local SQLite file. On your own machine that
+is enough, but Streamlit Community Cloud doesn't keep local files across
+reboots, so when Turso is configured (see _turso_credentials) every write is
+also sent there, and a fresh container copies it all back on first use. If
+Turso can't be reached the app carries on with the local file and says so in
+the header; it never waits on it without a time limit.
 """
 import os
 import sqlite3
@@ -22,11 +19,7 @@ from datetime import datetime
 import pandas as pd
 
 import config
-
-try:
-    import libsql
-except ImportError:  # pragma: no cover -- optional dependency, local-only installs
-    libsql = None
+from src import turso
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS series_data (
@@ -149,11 +142,16 @@ def _ensure_dir():
     os.makedirs(os.path.dirname(config.DB_PATH), exist_ok=True)
 
 
-_TURSO_REPLICA_PATH = os.path.join(os.path.dirname(config.DB_PATH), "turso_replica.db")
-_turso_conn = None
+_turso = None          # Client once the first sync has succeeded
+_turso_failed = False  # set on any error; stays local until the app restarts
+_turso_checked = False
 _turso_lock = threading.Lock()
-# Streamlit sessions share the one Turso connection, so they take turns.
-_turso_use_lock = threading.RLock()
+
+# Tables whose whole content is replaced, rather than added to, on each save.
+_REPLACED_TABLES = {"index_constituents", "trendlyne_snapshot"}
+_TABLES = ["series_data", "meta", "news_items", "index_snapshot", "index_constituents",
+           "earnings_cache", "trendlyne_snapshot"]
+_PAGE_ROWS = 5000
 
 
 def _turso_credentials():
@@ -174,36 +172,8 @@ def _turso_credentials():
     return (url, token) if (url and token) else (None, None)
 
 
-def _get_turso_conn(url: str, token: str):
-    """One connection, reused for the lifetime of the process -- reads are
-    then local-file-speed, and only the first call pays for a real sync.
-    Writes still go straight to Turso's remote copy every time regardless
-    (that's inherent to embedded-replica mode, not something we control
-    here), so nothing is lost between this call and the next cold start.
-    """
-    global _turso_conn
-    if _turso_conn is None:
-        with _turso_lock:
-            if _turso_conn is None:  # re-check: another thread may have won the race
-                _ensure_dir()
-                conn = libsql.connect(_TURSO_REPLICA_PATH, sync_url=url, auth_token=token)
-                conn.sync()
-                _turso_conn = conn
-    return _turso_conn
-
-
 @contextmanager
-def get_conn():
-    url, token = _turso_credentials()
-    if url and token and libsql is not None:
-        with _turso_use_lock:
-            conn = _get_turso_conn(url, token)
-            try:
-                yield conn  # deliberately not closed, see _get_turso_conn
-            except Exception:
-                conn.rollback()  # don't leave a half-written batch on a shared connection
-                raise
-        return
+def _local():
     _ensure_dir()
     conn = sqlite3.connect(config.DB_PATH)
     try:
@@ -212,14 +182,98 @@ def get_conn():
         conn.close()
 
 
+def _turso_problem(error: Exception):
+    """Stop using Turso for this run. The detail goes to the logs only."""
+    global _turso, _turso_failed
+    _turso, _turso_failed = None, True
+    print(f"Turso unavailable: {type(error).__name__}: {error}", flush=True)
+
+
+def _sync_with_turso(client):
+    """Once per process: create any missing tables in Turso, then copy its
+    contents into the local file. A table that is empty in Turso but not
+    locally (first run from a machine with history) is uploaded instead.
+    """
+    client.write([(stmt, ()) for stmt in SCHEMA.split(";") if stmt.strip()])
+    for stmt in _MIGRATIONS:
+        try:
+            client.write([(stmt, ())])
+        except turso.TursoError:
+            pass  # column already exists
+    with _local() as conn:
+        conn.executescript(SCHEMA)
+        _migrate(conn)
+        for table in _TABLES:
+            columns = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+            select = f"SELECT {', '.join(columns)} FROM {table}"
+            rows, offset = [], 0
+            while True:
+                page = client.query(f"{select} ORDER BY rowid LIMIT {_PAGE_ROWS} OFFSET {offset}")
+                rows += page
+                offset += _PAGE_ROWS
+                if len(page) < _PAGE_ROWS:
+                    break
+            if rows:
+                if table in _REPLACED_TABLES:
+                    conn.execute(f"DELETE FROM {table}")
+                for sql, args in _insert_statements(table, columns, rows, replace=True):
+                    conn.execute(sql, args)
+            else:
+                local = conn.execute(select).fetchall()
+                if local:
+                    client.write(_insert_statements(table, columns, local, replace=True))
+        conn.commit()
+
+
+def _turso_client():
+    """The Turso client if configured and working, else None."""
+    global _turso, _turso_checked
+    if not _turso_checked:
+        with _turso_lock:
+            if not _turso_checked:
+                url, token = _turso_credentials()
+                if url:
+                    try:
+                        client = turso.Client(url, token)
+                        _sync_with_turso(client)
+                        _turso = client
+                    except Exception as e:
+                        _turso_problem(e)
+                _turso_checked = True
+    return _turso
+
+
+@contextmanager
+def get_conn():
+    """Local connection, for reading. Save through _write() so that changes
+    reach Turso too.
+    """
+    _turso_client()  # first call copies Turso's contents down
+    with _local() as conn:
+        yield conn
+
+
+def _write(statements: list):
+    """Runs (sql, args) statements locally as one transaction, then in Turso."""
+    client = _turso_client()
+    with _local() as conn:
+        for sql, args in statements:
+            conn.execute(sql, args)
+        conn.commit()
+    if client:
+        try:
+            client.write(statements)
+        except Exception as e:
+            _turso_problem(e)
+
+
 def storage_backend() -> str:
     """For display only (e.g. the app header) -- lets you confirm which
     backend is actually active after deploying, rather than assuming."""
-    url, token = _turso_credentials()
-    if url and token and libsql is not None:
+    if _turso_client():
         return "Turso (persistent)"
-    if url and token and libsql is None:
-        return "local SQLite (libsql package missing -- check requirements.txt)"
+    if _turso_failed:
+        return "local only — Turso connection failed, see the app logs"
     return "local SQLite (not persistent on Streamlit Cloud reboots)"
 
 
@@ -227,20 +281,11 @@ def _migrate(conn):
     """Additive column migrations for DBs created before a schema change.
     Each ALTER is safe to attempt repeatedly -- 'duplicate column' errors
     (already migrated) are the only expected failure and are ignored.
-    sqlite3 raises OperationalError for this; libsql (Turso) raises a plain
-    ValueError with the same message -- both are caught.
     """
-    migrations = [
-        "ALTER TABLE index_snapshot ADD COLUMN year_high REAL",
-        "ALTER TABLE index_snapshot ADD COLUMN year_low REAL",
-        "ALTER TABLE trendlyne_snapshot ADD COLUMN latest_result_quarter_end TEXT",
-        "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr REAL",
-        "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr_year_ago REAL",
-    ]
-    for stmt in migrations:
+    for stmt in _MIGRATIONS:
         try:
             conn.execute(stmt)
-        except (sqlite3.OperationalError, ValueError):
+        except sqlite3.OperationalError:
             pass  # column already exists
 
 
@@ -251,27 +296,38 @@ def init_db():
         conn.commit()
 
 
+_MIGRATIONS = [
+    "ALTER TABLE index_snapshot ADD COLUMN year_high REAL",
+    "ALTER TABLE index_snapshot ADD COLUMN year_low REAL",
+    "ALTER TABLE trendlyne_snapshot ADD COLUMN latest_result_quarter_end TEXT",
+    "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr REAL",
+    "ALTER TABLE trendlyne_snapshot ADD COLUMN opm_qtr_year_ago REAL",
+]
+
 _BATCH_ROWS = 200
 
 
-def _insert_many(conn, table: str, columns: list[str], rows: list, conflict: str = ""):
-    """Multi-row INSERTs. With Turso every statement is a round trip over the
-    network, so writing tens of thousands of rows one at a time takes far too
-    long. libsql also accepts only positional parameters (no :name style).
-    `rows` are tuples in `columns` order, or dicts keyed by column.
+def _insert_statements(table: str, columns: list[str], rows: list, conflict: str = "",
+                       replace: bool = False) -> list:
+    """Multi-row INSERTs, so a large save is a handful of statements rather
+    than one network round trip per row. `rows` are tuples in `columns` order,
+    or dicts keyed by column.
     """
+    verb = "INSERT OR REPLACE" if replace else "INSERT"
     one = "(" + ", ".join("?" * len(columns)) + ")"
+    statements = []
     for start in range(0, len(rows), _BATCH_ROWS):
         chunk = rows[start:start + _BATCH_ROWS]
         values = []
         for row in chunk:
             for v in ([row[c] for c in columns] if isinstance(row, dict) else row):
                 values.append(v.item() if hasattr(v, "item") else v)  # numpy -> Python
-        conn.execute(
-            f"INSERT INTO {table} ({', '.join(columns)}) VALUES "
+        statements.append((
+            f"{verb} INTO {table} ({', '.join(columns)}) VALUES "
             f"{', '.join([one] * len(chunk))} {conflict}",
             values,
-        )
+        ))
+    return statements
 
 
 def _update_on_conflict(keys: list[str], columns: list[str]) -> str:
@@ -298,11 +354,9 @@ def upsert_series(series_key: str, series: pd.Series):
     ]
     if not rows:
         return
-    with get_conn() as conn:
-        columns = ["series_key", "date", "value"]
-        _insert_many(conn, "series_data", columns, rows,
-                     _update_on_conflict(["series_key", "date"], columns))
-        conn.commit()
+    columns = ["series_key", "date", "value"]
+    _write(_insert_statements("series_data", columns, rows,
+                              _update_on_conflict(["series_key", "date"], columns)))
 
 
 def read_series(series_key: str) -> pd.Series:
@@ -320,13 +374,11 @@ def read_series(series_key: str) -> pd.Series:
 
 
 def set_meta(key: str, value: str):
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, value),
-        )
-        conn.commit()
+    _write([(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )])
 
 
 def get_meta(key: str, default=None):
@@ -344,9 +396,7 @@ def upsert_news(items: list[dict]):
         return
     columns = ["link", "source", "title", "published", "sentiment_label",
                "sentiment_score", "fetched_at"]
-    with get_conn() as conn:
-        _insert_many(conn, "news_items", columns, items, "ON CONFLICT(link) DO NOTHING")
-        conn.commit()
+    _write(_insert_statements("news_items", columns, items, "ON CONFLICT(link) DO NOTHING"))
 
 
 def read_recent_news(limit: int = 60) -> pd.DataFrame:
@@ -364,18 +414,16 @@ def upsert_index_snapshot(rows: list[dict]):
         return
     columns = ["nse_name", "last", "pe", "pb", "dy", "change_1d", "change_1w", "change_1m",
                "change_1y", "advances", "declines", "unchanged", "year_high", "year_low", "asof"]
-    with get_conn() as conn:
-        _insert_many(conn, "index_snapshot", columns, rows,
-                     _update_on_conflict(["nse_name"], columns))
-        conn.commit()
+    _write(_insert_statements("index_snapshot", columns, rows,
+                              _update_on_conflict(["nse_name"], columns)))
 
 
 def replace_index_constituents(index_key: str, symbols: list[str]):
-    with get_conn() as conn:
-        conn.execute("DELETE FROM index_constituents WHERE index_key = ?", (index_key,))
-        _insert_many(conn, "index_constituents", ["index_key", "symbol"],
-                     [(index_key, s) for s in symbols])
-        conn.commit()
+    _write(
+        [("DELETE FROM index_constituents WHERE index_key = ?", (index_key,))]
+        + _insert_statements("index_constituents", ["index_key", "symbol"],
+                             [(index_key, s) for s in symbols])
+    )
 
 
 def read_index_constituents(index_key: str) -> list[str]:
@@ -406,10 +454,8 @@ def upsert_earnings(rows: list[dict]):
     # Name, filing time and quarter stay as first recorded; the figures update.
     updated = ["revenue", "revenue_qoq", "revenue_yoy", "pat", "pat_qoq", "pat_yoy",
                "source_note"]
-    with get_conn() as conn:
-        _insert_many(conn, "earnings_cache", columns, rows,
-                     _update_on_conflict(["symbol", "filing_key"], updated))
-        conn.commit()
+    _write(_insert_statements("earnings_cache", columns, rows,
+                              _update_on_conflict(["symbol", "filing_key"], updated)))
 
 
 def read_earnings_since(cutoff_iso: str) -> pd.DataFrame:
@@ -444,10 +490,8 @@ def replace_trendlyne_snapshot(rows: list[dict]):
     """
     if not rows:
         return
-    with get_conn() as conn:
-        conn.execute("DELETE FROM trendlyne_snapshot")
-        _insert_many(conn, "trendlyne_snapshot", TRENDLYNE_COLUMNS, rows)
-        conn.commit()
+    _write([("DELETE FROM trendlyne_snapshot", ())]
+           + _insert_statements("trendlyne_snapshot", TRENDLYNE_COLUMNS, rows))
 
 
 def read_trendlyne_snapshot() -> pd.DataFrame:

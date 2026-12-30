@@ -11,4 +11,3 @@ vaderSentiment>=3.3.2
 fredapi>=0.5.1
 plotly>=5.20
 openpyxl>=3.1
-libsql>=0.1.1

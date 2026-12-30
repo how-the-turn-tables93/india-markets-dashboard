@@ -76,7 +76,8 @@ start instead of starting from an empty database.
 |---|---|---|
 | Index prices (1D/1W/1M/1Y) | NSE `allIndices` live endpoint | One HTTP call covers all indices at once |
 | Index prices (2Y/5Y/custom) | yfinance | Daily closes cached locally |
-| PE / P·BV / Div Yield | NSE `allIndices` live endpoint | Current snapshot only (no free bulk history) |
+| PE / P·BV / Div Yield | NSE `allIndices` live endpoint | Current snapshot |
+| 5Y median PE | NSE daily index close file (`ind_close_all_*.csv`) | Weekly readings, `src/pe_history.py`; not available for SENSEX |
 | Revenue/PAT Growth (YoY) + PEG, all indices | NSE constituent lists + Trendlyne manual export | Real, constituent-weighted — see Trendlyne section below |
 | Market breadth (adv/dec) | NSE `allIndices` live endpoint | Per-index, including NIFTY 500 |
 | 52-week high/low proximity | NSE `allIndices` live endpoint | `yearHigh`/`yearLow` fields, already fetched — % from high/low added as table columns |

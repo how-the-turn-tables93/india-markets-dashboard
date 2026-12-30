@@ -101,8 +101,8 @@ def approx_growth_and_peg(nse_name: str, price_series: pd.Series):
     that date from `price_series`). PEG = current PE / approx growth %.
 
     Returns (approx_growth_pct, peg, note). Growth/PEG are None until at
-    least ~1yr of daily PE snapshots has accumulated locally, since NSE
-    doesn't publish a free historical PE series -- this dashboard builds its
+    least ~1yr of daily PE snapshots has accumulated locally, since this
+    fallback predates src/pe_history.py and still builds its
     own from the day it's first run.
     """
     if not nse_name or price_series is None or price_series.empty:

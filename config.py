@@ -24,8 +24,8 @@ BROAD_INDICES = [
     {"key": "NIFTY 100", "ticker": "^CNX100", "nse_name": "NIFTY 100"},
     {"key": "NIFTY 200", "ticker": "^CNX200", "nse_name": "NIFTY 200"},
     {"key": "NIFTY 500", "ticker": "^CRSLDX", "nse_name": "NIFTY 500"},
-    {"key": "NIFTY MIDCAP 50", "ticker": "^NSEMDCP50", "nse_name": "NIFTY MIDCAP 50"},
-    {"key": "NIFTY SMALLCAP 100", "ticker": "^CNXSC", "nse_name": "NIFTY SMLCAP 100"},
+    {"key": "NIFTY MIDCAP 150", "ticker": "NIFTYMIDCAP150.NS", "nse_name": "NIFTY MIDCAP 150"},
+    {"key": "NIFTY SMALLCAP 250", "ticker": "NIFTYSMLCAP250.NS", "nse_name": "NIFTY SMALLCAP 250"},
     {"key": "SENSEX", "ticker": "^BSESN", "nse_name": None},
 ]
 
@@ -40,7 +40,7 @@ SECTORAL_INDICES = [
     {"key": "NIFTY REALTY", "ticker": "^CNXREALTY", "nse_name": "NIFTY REALTY"},
     {"key": "NIFTY MEDIA", "ticker": "^CNXMEDIA", "nse_name": "NIFTY MEDIA"},
     {"key": "NIFTY PSU BANK", "ticker": "^CNXPSUBANK", "nse_name": "NIFTY PSU BANK"},
-    {"key": "NIFTY FINANCIAL SERVICES", "ticker": "^CNXFIN", "nse_name": "NIFTY FINANCIAL SERVICES"},
+    {"key": "NIFTY FINANCIAL SERVICES", "ticker": "NIFTY_FIN_SERVICE.NS", "nse_name": "NIFTY FINANCIAL SERVICES"},
     {"key": "NIFTY INFRA", "ticker": "^CNXINFRA", "nse_name": "NIFTY INFRASTRUCTURE"},
 ]
 
@@ -135,8 +135,8 @@ INDEX_CONSTITUENT_FILES = {
     "NIFTY 100": "ind_nifty100list.csv",
     "NIFTY 200": "ind_nifty200list.csv",
     "NIFTY 500": "ind_nifty500list.csv",
-    "NIFTY MIDCAP 50": "ind_niftymidcap50list.csv",
-    "NIFTY SMALLCAP 100": "ind_niftysmallcap100list.csv",
+    "NIFTY MIDCAP 150": "ind_niftymidcap150list.csv",
+    "NIFTY SMALLCAP 250": "ind_niftysmallcap250list.csv",
     "NIFTY BANK": "ind_niftybanklist.csv",
     "NIFTY IT": "ind_niftyitlist.csv",
     "NIFTY AUTO": "ind_niftyautolist.csv",

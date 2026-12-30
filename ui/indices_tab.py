@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 import config
-from src import fundamentals, index_growth, indices, trendlyne_import
+from src import fundamentals, index_growth, indices, pe_history, trendlyne_import
 
 
 def _fmt_pct(v):
@@ -39,6 +39,13 @@ def _build_table(index_list, custom_range):
         if custom_range:
             row["Custom"] = _fmt_pct(rets.get("custom"))
         row["PE"] = _fmt_num(snapshot.get("pe")) if snapshot else "—"
+        median, weeks = pe_history.median_pe(idx.get("nse_name"))
+        current_pe = snapshot.get("pe") if snapshot else None
+        patchy = median is not None and weeks < pe_history.MIN_WEEKS
+        row["5Y Median PE"] = _fmt_num(median) + ("*" if patchy else "")
+        row["PE vs 5Y Median"] = (
+            _fmt_pct((current_pe / median - 1) * 100) if current_pe and median and not patchy else "—"
+        )
         row["P/BV"] = _fmt_num(snapshot.get("pb")) if snapshot else "—"
         row["Div Yield %"] = _fmt_num(snapshot.get("dy")) if snapshot else "—"
 
@@ -111,6 +118,13 @@ def render():
     st.subheader("Sectoral Indices")
     st.dataframe(_build_table(config.SECTORAL_INDICES, custom_range), hide_index=True, width="stretch")
 
+    st.caption(
+        "**5Y Median PE:** median of NSE's published index P/E, one reading per week over the last "
+        "5 years. **PE vs 5Y Median** shows today's premium (+) or discount (−) to it. Index "
+        "membership changes over time, and SENSEX (a BSE index) has no figure. **\\*** marks a median built on patchy data (NSE "
+        "publishes no P/E while an index is loss-making, as Nifty Media was for much of the period), "
+        "so no premium/discount is shown."
+    )
     st.caption(
         "**Revenue/PAT Growth & PEG methodology:** each index's official NSE constituent list, "
         "weighted by each constituent's *total* market cap (Trendlyne export) as a proxy for its true "

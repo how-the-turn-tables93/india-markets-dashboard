@@ -36,10 +36,11 @@ def refresh_all(force: bool = False):
     per day unless force=True. Returns {index_key: symbol_count_or_None}.
     """
     today = date.today().isoformat()
+    keys = list(config.INDEX_CONSTITUENT_FILES)
     if not force and db.get_meta(_LAST_FETCHED_META_KEY) == today:
-        return {}
+        keys = [k for k in keys if not get_constituents(k)]
     results = {}
-    for index_key in config.INDEX_CONSTITUENT_FILES:
+    for index_key in keys:
         symbols = fetch_constituents(index_key)
         results[index_key] = len(symbols) if symbols else None
     db.set_meta(_LAST_FETCHED_META_KEY, today)

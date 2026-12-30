@@ -10,7 +10,7 @@ import streamlit as st
 import config
 from src import (
     cockpit, db, earnings, fundamentals, index_constituents, indices, institutional, macro,
-    trendlyne_import,
+    pe_history, trendlyne_import,
 )
 from ui import earnings_tab, indices_tab, macro_tab, news_tab, screener_tab
 
@@ -23,6 +23,8 @@ def run_full_refresh():
     indices.refresh_all_indices(config.ALL_INDICES)
     progress.progress(0.35, text="Refreshing index valuation snapshot…")
     fundamentals.refresh_fundamentals_snapshot(config.ALL_INDICES)
+    progress.progress(0.45, text="Refreshing 5-year PE history (the first run takes longer)…")
+    pe_history.refresh(config.ALL_INDICES)
     progress.progress(0.5, text="Refreshing market cockpit…")
     cockpit.refresh_yf_cockpit()
     cockpit.refresh_repo_rate()
